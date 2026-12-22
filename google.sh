@@ -68,3 +68,42 @@ sed -i 's/web.addJavascriptInterface(new Bridge(), "Android");/google = new Goog
 sed -i 's/if (rc == REQ_FILE) {/if (rc == GoogleAuth.REQ) { google.onResult(data); return; }\n        &/' $M
 sed -i 's/class Bridge {/&\n        @JavascriptInterface public void googleSignIn() { runOnUiThread(() -> google.signIn(true)); }\n        @JavascriptInterface public void googleRefresh() { runOnUiThread(() -> google.signIn(false)); }/' $M
 sed -i "s/dependencies {/&\n    implementation 'com.google.android.gms:play-services-auth:21.2.0'\n    implementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.22')/" $G
+cat > $D/SyncService.java <<'EOF_SVC'
+package com.kitabxanam.app;
+
+import android.app.*;
+import android.content.Intent;
+import android.os.IBinder;
+import android.os.PowerManager;
+
+public class SyncService extends Service {
+    private PowerManager.WakeLock lock;
+
+    @Override
+    public int onStartCommand(Intent i, int flags, int id) {
+        getSystemService(NotificationManager.class).createNotificationChannel(
+            new NotificationChannel("sync", "Sinxronizasiya", NotificationManager.IMPORTANCE_LOW));
+        startForeground(1, new Notification.Builder(this, "sync")
+            .setContentTitle("Kitabxanam")
+            .setContentText("Fayllar sinxronlaşdırılır…")
+            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .build());
+        if (lock == null) {
+            lock = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "kitabxanam:sync");
+            lock.acquire(60 * 60 * 1000L);
+        }
+        return START_NOT_STICKY;
+    }
+
+    @Override public void onTaskRemoved(Intent i) { stopSelf(); }
+    @Override public void onDestroy() { if (lock != null && lock.isHeld()) lock.release(); }
+    @Override public IBinder onBind(Intent i) { return null; }
+}
+EOF_SVC
+X=_apk/app/src/main/AndroidManifest.xml
+need $X '<application'
+need $X '</application>'
+sed -i 's/<application/<uses-permission android:name="android.permission.FOREGROUND_SERVICE" \/>\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" \/>\n    <uses-permission android:name="android.permission.WAKE_LOCK" \/>\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" \/>\n    &/' $X
+sed -i 's/<\/application>/    <service android:name=".SyncService" android:exported="false" android:foregroundServiceType="dataSync" \/>\n    &/' $X
+sed -i 's/class Bridge {/&\n        @JavascriptInterface public void syncStart() { try { startForegroundService(new Intent(MainActivity.this, SyncService.class)); } catch (Exception e) { } }\n        @JavascriptInterface public void syncStop() { stopService(new Intent(MainActivity.this, SyncService.class)); }/' $M
+sed -i 's/google = new GoogleAuth(this, web);/&\n        if (android.os.Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 5);/' $M

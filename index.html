@@ -3151,10 +3151,16 @@ function gdRefresh(){if(GD.email&&window.Android&&Android.googleRefresh)Android.
 async function gdAuto(){if(!GD.token||GD.busy)return;
   const sig=JSON.stringify([await bkAll('folders'),await bkAll('media'),await bkAll('ann')],(k,v)=>v instanceof Blob?v.size:v);
   if(sig===GD.sig)return;const t=Date.now();await gdrivePushAll(true);if(GD.okAt>=t)GD.sig=sig;}
-setInterval(()=>gdAuto().catch(console.error),60000);
+setInterval(()=>gdAuto().catch(console.error),10000);
 setInterval(gdRefresh,45*60000);
 if(navigator.storage){navigator.storage.persist&&navigator.storage.persist().catch(()=>{});
-  navigator.storage.estimate&&setTimeout(async()=>{const e=await navigator.storage.estimate();if(e.quota&&e.quota-e.usage<500*1024*1024)showToast('⚠️ Yaddaş azdır: fayllar silinə bilər, yer boşalt');},4000);}setTimeout(gdRefresh,1500);
+  navigator.storage.estimate&&setTimeout(async()=>{const e=await navigator.storage.estimate();if(e.quota&&e.quota-e.usage<500*1024*1024)showToast('⚠️ Yaddaş azdır: fayllar silinə bilər, yer boşalt');},4000);}setTimeout(()=>{if(GD.email)gdRefresh();else if(window.Android&&Android.googleSignIn)Android.googleSignIn();},1500);
+let gdFg=0;
+async function gdKeep(need,fn){const on=need&&window.Android&&Android.syncStart;if(on&&gdFg++===0)Android.syncStart();
+  try{return await fn();}finally{if(on&&--gdFg===0)Android.syncStop();}}
+setTimeout(()=>{const push=gdrivePushAll,down=gdriveDownloadAllMissing;
+  gdrivePushAll=async s=>gdKeep((await bkAll('media')).some(m=>m.blob&&!m.driveFileId),()=>push(s));
+  gdriveDownloadAllMissing=()=>gdKeep(true,down);},0);
 async function gdriveDownloadAllMissing(){
   const all=await bkAll('media'),miss=all.filter(m=>(m.cloudOnly||!m.blob)&&m.driveFileId);
   if(!miss.length){showToast('Yüklənməmiş bulud faylı yoxdur ✓');return;}
