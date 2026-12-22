@@ -3132,20 +3132,24 @@ async function gdrivePushAll(silent){
   if(!silent)showModal('<div class="modal-title">☁️ Buluda yüklənir…</div><div id="gdProg" style="color:#bbb;font-size:14px">Hazırlanır…</div><div class="bkBar"><i id="gdBar"></i></div>',true);
   try{
     const fid=await gdEnsureFolder(),folders=await bkAll('folders'),media=await bkAll('media'),ann=await bkAll('ann');
-    const total=media.filter(m=>(m.blob instanceof Blob)&&!m.driveFileId).length||1;let done=0;
-    for(const m of media){if(!(m.blob instanceof Blob)||m.driveFileId)continue;
-      const prog=$('#gdProg'),bar=$('#gdBar');if(prog)prog.textContent=`Yüklənir: ${m.name||m.id} (${done+1}/${total})`;if(bar)bar.style.width=Math.round((done/total)*100)+'%';
-      const up=await gdFindFile('media_'+m.id,fid)||await gdUploadBlob('media_'+m.id,m.blob,fid,null);if(up&&up.id){m.driveFileId=up.id;await dbUpdateMedia(m);}done++;}
+    const saveList=async()=>{
     const ls={};try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(!k.startsWith('gd_'))ls[k]=localStorage.getItem(k);}}catch(e){}
     const foldersMeta=folders.map(f=>{const c={...f};delete c.coverBlob;return c;});
-    const mediaMeta=media.map(m=>{const c={...m};delete c.blob;return c;});
+    const mediaMeta=media.filter(m=>m.driveFileId).map(m=>{const c={...m};delete c.blob;return c;});
     const manifestObj={v:1,updatedAt:Date.now(),folders:foldersMeta,media:mediaMeta,ann,ls};
     const exM=await gdFindFile(GD.MANIFEST_NAME,fid);
     if(exM){const old=await(await gdFetch(`https://www.googleapis.com/drive/v3/files/${exM.id}?alt=media`)).json();
       for(const k of ['folders','media','ann']){const ids=new Set(manifestObj[k].map(x=>x.id));manifestObj[k].push(...(old[k]||[]).filter(x=>!ids.has(x.id)));}}
     const mBlob=new Blob([JSON.stringify(manifestObj)],{type:'application/json'});
     const upM=await gdUploadBlob(GD.MANIFEST_NAME,mBlob,fid,exM?exM.id:null);
-    if(upM&&upM.id)GD.manifestId=upM.id;GD.okAt=Date.now();if(!silent){hideModal();showToast('Bütün fayllar Google Drive-a saxlandı ✓');}
+    if(upM&&upM.id)GD.manifestId=upM.id;};
+    await saveList();let failed=0;media.sort((x,y)=>(x.size||0)-(y.size||0));
+    const total=media.filter(m=>(m.blob instanceof Blob)&&!m.driveFileId).length||1;let done=0;
+    for(const m of media){if(!(m.blob instanceof Blob)||m.driveFileId)continue;
+      const prog=$('#gdProg'),bar=$('#gdBar');if(prog)prog.textContent=`Yüklənir: ${m.name||m.id} (${done+1}/${total})`;if(bar)bar.style.width=Math.round((done/total)*100)+'%';
+      try{const up=await gdFindFile('media_'+m.id,fid)||await gdUploadBlob('media_'+m.id,m.blob,fid,null);if(up&&up.id){m.driveFileId=up.id;await dbUpdateMedia(m);await saveList();showToast('Yedəkləndi ✓ '+(m.name||''));}}catch(e){failed++;console.error(e);}done++;}
+    if(failed)throw new Error(failed+' fayl yüklənmədi, təkrar cəhd ediləcək');
+await saveList();GD.okAt=Date.now();if(!silent){hideModal();showToast('Bütün fayllar Google Drive-a saxlandı ✓');}
   }catch(e){if(!silent)hideModal();showToast('Bulud yükləməsi alınmadı: '+(e.message||e));}finally{GD.busy=false;}}
 function gdRefresh(){if(GD.email&&window.Android&&Android.googleRefresh)Android.googleRefresh();}
 async function gdAuto(){if(!GD.token||GD.busy)return;
