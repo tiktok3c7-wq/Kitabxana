@@ -460,7 +460,7 @@ jobs:
           EOF_FILE
 
       - name: APK yığ
-        run: bash patch.sh && gradle -p _apk assembleDebug --no-daemon --stacktrace
+        run: bash patch.sh && bash google.sh && gradle -p _apk assembleDebug --no-daemon --stacktrace
 
       - name: Release-ə yüklə
         env:
