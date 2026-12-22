@@ -67,4 +67,4 @@ sed -i 's/WebView web;/WebView web;\n    GoogleAuth google;/' $M
 sed -i 's/web.addJavascriptInterface(new Bridge(), "Android");/google = new GoogleAuth(this, web);\n        &/' $M
 sed -i 's/if (rc == REQ_FILE) {/if (rc == GoogleAuth.REQ) { google.onResult(data); return; }\n        &/' $M
 sed -i 's/class Bridge {/&\n        @JavascriptInterface public void googleSignIn() { runOnUiThread(() -> google.signIn(true)); }\n        @JavascriptInterface public void googleRefresh() { runOnUiThread(() -> google.signIn(false)); }/' $M
-sed -i "s/dependencies {/&\n    implementation 'com.google.android.gms:play-services-auth:21.2.0'/" $G
+sed -i "s/dependencies {/&\n    implementation 'com.google.android.gms:play-services-auth:21.2.0'\n    implementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.22')/" $G
