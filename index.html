@@ -3104,9 +3104,10 @@ async function gdrivePullAndMerge(silent){
   if(!GD.token||GD.busy)return;GD.busy=true;
   try{
     const L=await gdReadLists();
-    if(!L){GD.pulled=true;if(!silent)showToast('Buludda hələ nüsxə yoxdur');return;}
-    GD.manifestId=L.id;const data=L.data,skip={...data.skip,...gdSkip()};localStorage.setItem('gd_skip',JSON.stringify(skip));
+    if(L)GD.manifestId=L.id;const data=L?L.data:{folders:[],media:[],ann:[],skip:{}},skip={...data.skip,...gdSkip()};localStorage.setItem('gd_skip',JSON.stringify(skip));
     const out=gdExcluded(data.folders,skip);data.folders=data.folders.filter(f=>!out(f.id));data.media=data.media.filter(m=>!out(m.folderId));
+    const dfiles=await gdOrphans(),gone=gdTrashQ(),alive=new Set(dfiles.map(f=>f.id).filter(x=>!gone.includes(x)));
+    data.media=(data.media||[]).filter(m=>alive.has(m.driveFileId));
     const localFolders=await bkAll('folders'),lfMap=new Map(localFolders.map(f=>[f.id,f]));let addedF=0,addedM=0;
     for(const rf of(data.folders||[])){if(!lfMap.has(rf.id)){const cleanF={...rf};delete cleanF.coverBlob;await dbReq('folders','readwrite',o=>o.put(cleanF));addedF++;}}
     for(const ra of(data.ann||[])){const ex=await dbReq('ann','readonly',o=>o.get(ra.id));if(!ex)await dbReq('ann','readwrite',o=>o.put(ra));}
@@ -3115,7 +3116,7 @@ async function gdrivePullAndMerge(silent){
       if(!ex){await dbReq('media','readwrite',o=>o.put({...rm,blob:null,cloudOnly:true}));addedM++;}
       else if(!ex.driveFileId&&rm.driveFileId){ex.driveFileId=rm.driveFileId;await dbUpdateMedia(ex);}}
     if(data.ls){for(const k of Object.keys(data.ls)){if(k.startsWith('gd_'))continue;try{if(localStorage.getItem(k)===null)localStorage.setItem(k,data.ls[k]);}catch(e){}}}
-    GD.pulled=true;await loadHome();await mp3Load();if(state.currentFolder)await renderFolder();
+    addedM+=await gdFromDrive(dfiles.filter(f=>alive.has(f.id)),skip);GD.pulled=true;await loadHome();await mp3Load();if(state.currentFolder)await renderFolder();
     if(addedF||addedM||!silent)showToast(`Buluddan sinxronizasiya: +${addedF} bölmə, +${addedM} fayl ✓`);
   }catch(e){console.error(e);showToast('Sinxronizasiya xətası: '+(e.message||e));}finally{GD.busy=false;}}
 async function gdriveDownloadMedia(m,btnEl){
@@ -3170,14 +3171,14 @@ await saveList();GD.okAt=Date.now();if(!silent){hideModal();showToast('Bütün f
   }catch(e){if(!silent)hideModal();GD.err=String(e.message||e);showToast('Bulud yükləməsi alınmadı: '+(e.message||e));}finally{GD.busy=false;}}
 async function gdCheck(){
   let t='';const add=x=>{t+='<div>'+x+'</div>';};
-  try{const m=await bkAll('media');add('Versiya: D1');add('Telefonda fayl: '+m.length);add('Telefonda məzmunu olan: '+m.filter(x=>x.blob).length);add('Yüklənmiş kimi qeyd olunan: '+m.filter(x=>x.driveFileId).length);
+  try{const m=await bkAll('media');add('Versiya: D2');add('Telefonda fayl: '+m.length);add('Telefonda məzmunu olan: '+m.filter(x=>x.blob).length);add('Yüklənmiş kimi qeyd olunan: '+m.filter(x=>x.driveFileId).length);
     add('Google: '+(GD.token?'bağlı':'bağlı DEYİL'));add('Son xəta: '+(GD.err||'yoxdur'));
     const L=await gdReadLists();add('Siyahıda fayl: '+(L?L.data.media.length:0));add('Drive-da media faylı: '+(await gdOrphans()).length);
   }catch(e){add('Yoxlama xətası: '+(e.message||e));}
   showModal('<div class="modal-title">🩺 Yoxlama</div>'+t+'<button class="btn" id="gdRec">Drive-dakı faylları qaytar</button><button class="btn" id="gdClose">Bağla</button>');
   $('#gdClose').onclick=hideModal;$('#gdRec').onclick=async()=>{hideModal();try{await gdRecover();}catch(e){showToast('Alınmadı: '+(e.message||e));}};}
 async function gdOrphans(){const q=encodeURIComponent("name contains 'media_' and trashed=false");let out=[],page='';
-  do{const d=await(await gdFetch(`https://www.googleapis.com/drive/v3/files?q=${q}&pageSize=1000&fields=nextPageToken,files(id,name,mimeType)${page?'&pageToken='+page:''}`)).json();out=out.concat((d.files||[]).filter(f=>f.name.startsWith('media_')));page=d.nextPageToken;}while(page);return out;}
+  do{const d=await(await gdFetch(`https://www.googleapis.com/drive/v3/files?q=${q}&pageSize=1000&fields=nextPageToken,files(id,name,mimeType,description)${page?'&pageToken='+page:''}`)).json();out=out.concat((d.files||[]).filter(f=>f.name.startsWith('media_')));page=d.nextPageToken;}while(page);return out;}
 async function gdRecover(){
   await gdrivePullAndMerge(true);const have=new Set((await bkAll('media')).map(m=>m.id));let n=0;
   for(const f of await gdOrphans()){const id=f.name.slice(6);if(have.has(id))continue;have.add(id);const mt=f.mimeType||'';
@@ -3185,6 +3186,28 @@ async function gdRecover(){
   if(n)await dbReq('folders','readwrite',o=>o.put({id:'f_recovered',name:'Bərpa olunanlar',createdAt:Date.now()}));
   await loadHome();await gdriveDownloadAllMissing();}
 setTimeout(()=>{const b=$('#gdCheckBtn');if(b)b.onclick=gdCheck;},0);
+const gdTrashQ=()=>{try{return JSON.parse(localStorage.getItem('gd_trash'))||[];}catch(e){return[];}};
+function gdQueueTrash(list){const ids=list.map(m=>m&&m.driveFileId).filter(Boolean);if(ids.length)localStorage.setItem('gd_trash',JSON.stringify([...gdTrashQ(),...ids]));}
+setTimeout(()=>{const delM=dbDeleteMedia,delF=dbDeleteFolder;
+  dbDeleteMedia=async id=>{const m=(await bkAll('media')).find(x=>x.id===id);await delM(id);gdQueueTrash([m]);};
+  dbDeleteFolder=async id=>{const l=(await bkAll('media')).filter(x=>x.folderId===id);await delF(id);gdQueueTrash(l);};},0);
+const gdPatch=(id,body)=>gdFetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+async function gdMaint(){if(!GD.token||GD.busy)return;GD.busy=true;
+  try{for(const id of gdTrashQ()){try{await gdPatch(id,{trashed:true});}catch(e){if(!String(e.message).includes('404'))throw e;}localStorage.setItem('gd_trash',JSON.stringify(gdTrashQ().filter(x=>x!==id)));}
+    const map=new Map((await bkAll('folders')).map(f=>[f.id,f]));
+    for(const m of await bkAll('media')){if(!m.driveFileId)continue;const path=[];
+      for(let f=map.get(m.folderId);f&&path.length<50;f=map.get(f.parentId)){const c={...f};delete c.coverBlob;path.unshift(c);}
+      if(!path.length&&m.folderId!=='__mp3')continue;
+      const c={...m};for(const k of['blob','thumbnail','cloudOnly','tag','driveFileId'])delete c[k];const info=JSON.stringify({m:c,path});
+      if(info!==m.tag){await gdPatch(m.driveFileId,{description:info});const now=(await bkAll('media')).find(x=>x.id===m.id);if(now){now.tag=info;await dbUpdateMedia(now);}}}
+  }catch(e){GD.err=String(e.message||e);console.error(e);}finally{GD.busy=false;}}
+setInterval(gdMaint,7000);
+async function gdFromDrive(files,skip){let n=0;const haveM=new Set((await bkAll('media')).map(m=>m.id)),haveF=new Set((await bkAll('folders')).map(f=>f.id));
+  for(const f of files){let d;try{d=JSON.parse(f.description);}catch(e){continue;}
+    if(!d||!d.m||haveM.has(d.m.id)||d.path.some(x=>skip[x.id]))continue;
+    for(const x of d.path)if(!haveF.has(x.id)){await dbReq('folders','readwrite',o=>o.put(x));haveF.add(x.id);}
+    await dbReq('media','readwrite',o=>o.put({...d.m,blob:null,cloudOnly:true,driveFileId:f.id,tag:f.description}));haveM.add(d.m.id);n++;}
+  return n;}
 function gdRefresh(){if(GD.email&&window.Android&&Android.googleRefresh)Android.googleRefresh();}
 async function gdAuto(){if(!GD.token||GD.busy)return;
   const sig=JSON.stringify([await bkAll('folders'),await bkAll('media'),await bkAll('ann')],(k,v)=>v instanceof Blob?v.size:v);
