@@ -1350,7 +1350,7 @@ function restore(sv){const pap=isPaper();s=pap?((sv&&sv.s&&sv.k4)?clamp(sv.s,min
   const b=bounds();tx=clamp(tx,b.minX,b.maxX);ty=clamp(ty,b.minY,b.maxY);lastVis=1e9;}
 
 /* ---- Faylı açmaq ---- */
-function nativeOpen(m){const u=URL.createObjectURL(m.blob),a=document.createElement('a');
+function nativeOpen(m){if(m.blob&&m.blob.nid){m.blob.arrayBuffer().then(b=>nativeOpen({...m,blob:new Blob([b],{type:m.blob.type})}));return;}const u=URL.createObjectURL(m.blob),a=document.createElement('a');
   a.href=u;a.target='_blank';a.download=m.name+'.pdf';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000);}
 $('#nativeBtn').onclick=()=>item&&nativeOpen(item);
 async function openViewer(m,inPlace){
@@ -3212,7 +3212,7 @@ setTimeout(()=>{const b=$('#gdOpenBtn');if(b)b.onclick=()=>{location.href='https
 const gdMB=n=>((n||0)/1048576).toFixed(1)+' MB';
 setTimeout(()=>{const old=gdUploadBlob;
   gdUploadBlob=async(name,blob,fid,ex)=>{if(!name.startsWith('media_')||ex)return old(name,blob,fid,ex);
-    const id=name.slice(6);GD.up={id,loaded:0};
+    const id=name.slice(6);GD.up={id,loaded:0};if(blob.nid)blob=await(await fetch(blob.url)).blob();
     try{const init=await gdFetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable',{method:'POST',headers:{'Content-Type':'application/json; charset=UTF-8','X-Upload-Content-Type':blob.type||'application/octet-stream'},body:JSON.stringify({name,parents:[fid]})});
       const url=init.headers.get('Location');if(!url)throw new Error('Resumable URI alınmadı');
       return await new Promise((ok,no)=>{const x=new XMLHttpRequest();x.open('PUT',url);let w;const arm=()=>{clearTimeout(w);w=setTimeout(()=>x.abort(),90000);};arm();x.onabort=()=>no(new Error('90 saniyə irəliləyiş olmadı'));x.onloadend=()=>clearTimeout(w);x.upload.onprogress=e=>{arm();GD.up={id,loaded:e.loaded};};
@@ -4959,6 +4959,53 @@ q('#jwEd').onclick=()=>{editing=!editing;render();};
 const b=q('#jwBtn');if(b)b.addEventListener('click',()=>{if(P.classList.contains('show'))hide();else show();});
 setInterval(()=>{if(!P.classList.contains('show'))return;const mt=q('#mediaToolbar');if(mt&&!mt.classList.contains('show')){hide();return;}
   const keep=q('#jwQ').value,had=document.activeElement===q('#jwQ');render();q('#jwQ').value=keep;if(had)q('#jwQ').focus({preventScroll:true});},2500);
+})();
+</script>
+<script>
+/* faylları tətbiqin daxili qovluğunda saxlamaq */
+(()=>{if(!window.Store)return;
+const furl=(id,t)=>'/fs/'+encodeURIComponent(id)+'?t='+encodeURIComponent(t||'application/octet-stream');
+class NBlob extends Blob{constructor(id,size,type){super([]);this.nid=id;this.n=size;this.t=type;}
+  get size(){return this.n}get type(){return this.t}get url(){return furl(this.nid,this.t)}
+  async arrayBuffer(){const r=await fetch(this.url);if(!r.ok)throw new Error('Fayl oxunmadı');return r.arrayBuffer();}}
+const make=URL.createObjectURL.bind(URL);URL.createObjectURL=o=>o instanceof NBlob?o.url:make(o);
+const revive=r=>{if(r&&r.nb&&!r.blob&&Store.size(r.id)===r.nb.size)r.blob=new NBlob(r.id,r.nb.size,r.nb.type);return r;};
+const hook=(P,k)=>{const d=Object.getOwnPropertyDescriptor(P,k);Object.defineProperty(P,k,{...d,get(){const v=d.get.call(this);if(Array.isArray(v))v.forEach(revive);else revive(v);return v;}});};
+hook(IDBRequest.prototype,'result');hook(IDBCursorWithValue.prototype,'value');
+for(const k of['put','add','update']){const P=k==='update'?IDBCursor.prototype:IDBObjectStore.prototype,f=P[k];
+  P[k]=function(v,...a){if(v&&v.blob instanceof NBlob)v={...v,blob:null};return f.call(this,v,...a);};}
+const b64=b=>new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result.slice(r.result.indexOf(',')+1));r.onerror=()=>no(r.error);r.readAsDataURL(b);});
+async function save(id,blob){if(Store.free()<blob.size+200*1048576)throw new Error('Telefonda yer azdır');
+  if(!Store.begin(id))throw new Error('Yazmaq olmur');
+  for(let i=0;i<blob.size;i+=1048576)if(!Store.append(id,await b64(blob.slice(i,i+1048576))))throw new Error('Yazma xətası');
+  if(!Store.end(id,String(blob.size)))throw new Error('Fayl tam yazılmadı');}
+const all=n=>dbReq(n,'readonly',o=>o.getAll());
+let ready=false,busy=false,last='',warned=false;
+async function restore(){const txt=Store.readDb();
+  if(txt&&!(await all('folders')).length&&!(await all('media')).length){const d=JSON.parse(txt);
+    for(const k in d.ls)localStorage.setItem(k,d.ls[k]);
+    for(const n of['folders','media','ann'])for(const x of d[n])await dbReq(n,'readwrite',o=>o.put(x));
+    showToast('Fayllar daxili yaddaşdan bərpa olundu ✓');await loadHome();}
+  localStorage.setItem('kb_alive','1');ready=true;}
+async function tick(){if(!ready||busy)return;busy=true;
+  try{
+    for(const m of await all('media')){if(!(m.blob instanceof Blob)||m.blob instanceof NBlob)continue;
+      try{await save(m.id,m.blob);const now=await dbReq('media','readonly',o=>o.get(m.id));
+        if(!now){Store.remove(m.id);continue;}
+        now.nb={size:m.blob.size,type:m.blob.type};now.size=now.size||m.blob.size;now.blob=null;delete now.cloudOnly;await dbReq('media','readwrite',o=>o.put(now));}
+      catch(e){if(!warned){warned=true;showToast('⚠️ Qorunan yaddaşa köçürülmədi: '+e.message);}}}
+    // qeydlərin nüsxəsi (yaddaş silinibsə, üstünə yazılmır)
+    if(localStorage.getItem('kb_alive')){const ls={};for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);ls[k]=localStorage.getItem(k);}
+      const media=(await all('media')).map(m=>({...m,blob:m.blob instanceof NBlob?null:m.blob})).map(m=>m.blob instanceof Blob?{...m,blob:null}:m);
+      const folders=(await all('folders')).map(f=>({...f,coverBlob:null}));
+      const txt=JSON.stringify({ls,folders,media,ann:(await all('ann')).filter(a=>!String(a.id).startsWith('th:'))});
+      if(txt!==last&&localStorage.getItem('kb_alive')&&Store.writeDb(txt))last=txt;}
+  }finally{busy=false;}}
+window.addEventListener('load',()=>setTimeout(()=>{
+  const delM=dbDeleteMedia,delF=dbDeleteFolder;
+  dbDeleteMedia=async id=>{await delM(id);Store.remove(id);};
+  dbDeleteFolder=async id=>{const l=(await all('media')).filter(x=>x.folderId===id);await delF(id);l.forEach(x=>Store.remove(x.id));};
+  restore().then(()=>{setInterval(()=>tick().catch(console.error),4000);}).catch(e=>showToast('Bərpa xətası: '+e.message));},200));
 })();
 </script>
 </body>
