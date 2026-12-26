@@ -107,3 +107,51 @@ sed -i 's/<application/<uses-permission android:name="android.permission.FOREGRO
 sed -i 's/<\/application>/    <service android:name=".SyncService" android:exported="false" android:foregroundServiceType="dataSync" \/>\n    &/' $X
 sed -i 's/class Bridge {/&\n        @JavascriptInterface public void syncStart() { try { startForegroundService(new Intent(MainActivity.this, SyncService.class)); } catch (Exception e) { } }\n        @JavascriptInterface public void syncStop() { stopService(new Intent(MainActivity.this, SyncService.class)); }/' $M
 sed -i 's/google = new GoogleAuth(this, web);/&\n        if (android.os.Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 5);/' $M
+cat > $D/NativeStore.java <<'EOF_NS'
+package com.kitabxanam.app;
+
+import android.content.Context;
+import android.util.AtomicFile;
+import android.util.Base64;
+import android.webkit.JavascriptInterface;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+
+public class NativeStore {
+    private final Context c;
+    public NativeStore(Context c) { this.c = c; }
+
+    static File file(Context c, String id) {
+        File d = new File(c.getFilesDir(), "media");
+        d.mkdirs();
+        return new File(d, id.replaceAll("[^A-Za-z0-9_-]", "_"));
+    }
+    private File tmp(String id) { return new File(file(c, id).getPath() + ".tmp"); }
+
+    @JavascriptInterface public double free() { return c.getFilesDir().getUsableSpace(); }
+    @JavascriptInterface public double size(String id) { File f = file(c, id); return f.exists() ? f.length() : -1; }
+    @JavascriptInterface public boolean begin(String id) { tmp(id).delete(); try { return tmp(id).createNewFile(); } catch (Exception e) { return false; } }
+    @JavascriptInterface public boolean append(String id, String b64) {
+        try (FileOutputStream o = new FileOutputStream(tmp(id), true)) { o.write(Base64.decode(b64, Base64.DEFAULT)); return true; }
+        catch (Exception e) { return false; }
+    }
+    @JavascriptInterface public boolean end(String id, String size) {
+        File t = tmp(id);
+        return t.length() == Long.parseLong(size) && t.renameTo(file(c, id));
+    }
+    @JavascriptInterface public void remove(String id) { file(c, id).delete(); tmp(id).delete(); }
+
+    private AtomicFile db() { return new AtomicFile(new File(c.getFilesDir(), "db.json")); }
+    @JavascriptInterface public String readDb() {
+        try { return new String(db().readFully(), StandardCharsets.UTF_8); } catch (Exception e) { return ""; }
+    }
+    @JavascriptInterface public boolean writeDb(String json) {
+        AtomicFile f = db(); FileOutputStream o = null;
+        try { o = f.startWrite(); o.write(json.getBytes(StandardCharsets.UTF_8)); f.finishWrite(o); return true; }
+        catch (Exception e) { if (o != null) f.failWrite(o); return false; }
+    }
+}
+EOF_NS
+need $M 'if (HOST.equals(u.getHost())) {'
+sed -i 's/web.addJavascriptInterface(new Bridge(), "Android");/&\n        web.addJavascriptInterface(new NativeStore(this), "Store");/' $M
+sed -i 's/if (HOST.equals(u.getHost())) {$/&\n                    if (u.getPath() != null \&\& u.getPath().startsWith("\/fs\/")) { try { return new WebResourceResponse(u.getQueryParameter("t"), null, new java.io.FileInputStream(NativeStore.file(MainActivity.this, u.getPath().substring(4)))); } catch (Exception e) { } }/' $M
