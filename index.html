@@ -3119,7 +3119,7 @@ async function gdrivePullAndMerge(silent){
     if(data.ls){for(const k of Object.keys(data.ls)){if(k.startsWith('gd_'))continue;try{if(localStorage.getItem(k)===null)localStorage.setItem(k,data.ls[k]);}catch(e){}}}
     addedM+=await gdFromDrive(dfiles.filter(f=>alive.has(f.id)),skip);GD.pulled=true;await loadHome();await mp3Load();if(state.currentFolder)await renderFolder();
     if(addedF||addedM||!silent)showToast(`Buluddan sinxronizasiya: +${addedF} bölmə, +${addedM} fayl ✓`);
-  }catch(e){console.error(e);showToast('Sinxronizasiya xətası: '+(e.message||e));}finally{GD.busy=false;}}
+  }catch(e){GD.err='Siyahı oxunmadı: '+(e.message||e);console.error(e);showToast('Sinxronizasiya xətası: '+(e.message||e));}finally{GD.busy=false;}}
 async function gdriveDownloadMedia(m,btnEl){
   if(!GD.token){gdRequestLogin();return false;}
   if(!m.driveFileId){showToast('Bu faylın bulud ID-si tapılmadı');return false;}
@@ -3215,7 +3215,7 @@ setTimeout(()=>{const old=gdUploadBlob;
     const id=name.slice(6);GD.up={id,loaded:0};
     try{const init=await gdFetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable',{method:'POST',headers:{'Content-Type':'application/json; charset=UTF-8','X-Upload-Content-Type':blob.type||'application/octet-stream'},body:JSON.stringify({name,parents:[fid]})});
       const url=init.headers.get('Location');if(!url)throw new Error('Resumable URI alınmadı');
-      return await new Promise((ok,no)=>{const x=new XMLHttpRequest();x.open('PUT',url);x.upload.onprogress=e=>{GD.up={id,loaded:e.loaded};};
+      return await new Promise((ok,no)=>{const x=new XMLHttpRequest();x.open('PUT',url);let w;const arm=()=>{clearTimeout(w);w=setTimeout(()=>x.abort(),90000);};arm();x.onabort=()=>no(new Error('90 saniyə irəliləyiş olmadı'));x.onloadend=()=>clearTimeout(w);x.upload.onprogress=e=>{arm();GD.up={id,loaded:e.loaded};};
         x.onload=()=>x.status<300?ok(JSON.parse(x.responseText)):no(new Error('Yükləmə xətası '+x.status));x.onerror=()=>no(new Error('İnternet kəsildi'));x.send(blob);});
     }finally{GD.up=null;}};
   const b=$('#gdPanelBtn');if(b)b.onclick=gdPanel;},0);
@@ -3229,13 +3229,27 @@ async function gdPanelHtml(){const media=await bkAll('media'),folders=await bkAl
     if(GD.up&&GD.up.id===m.id)dB+=GD.up.loaded;
     return{o,h:`<div style="padding:10px 0;border-bottom:1px solid #333"><div style="word-break:break-word">${escapeHtml(m.name||'Adsız')}</div><div style="font-size:12px;color:#999">📁 ${escapeHtml(path(m.folderId))} • ${gdMB(size)}</div><div style="font-size:13px">${st}</div></div>`};}).sort((a,b)=>a.o-b.o);
   return`<div style="font-size:17px;font-weight:700">Yükləndi: ${done} / ${all} • Qalıb: ${all-done}</div><progress value="${dB}" max="${aB||1}" style="width:100%"></progress><div style="font-size:13px;color:#aaa">${gdMB(dB)} / ${gdMB(aB)}</div>
-  <div style="font-size:13px;margin:6px 0">Google: ${GD.token?'bağlı ✓':'bağlı deyil ⚠️'}${navigator.onLine===false?' • İnternet yoxdur':''}<br>Yazılar və qovluqlar: ${GD.okAt?'saxlanıb '+new Date(GD.okAt).toLocaleTimeString():'bu açılışda hələ saxlanmayıb'}${GD.err?'<br>⚠️ Son xəta: '+escapeHtml(GD.err):''}</div>`+rows.map(r=>r.h).join('');}
+  <div style="font-size:13px;color:#8cf">${GD.stage?'▶ '+escapeHtml(GD.stage):''}</div><div style="font-size:13px;margin:6px 0">Google: ${GD.token?'bağlı ✓':'bağlı deyil ⚠️'}${navigator.onLine===false?' • İnternet yoxdur':''}<br>Yazılar və qovluqlar: ${GD.okAt?'saxlanıb '+new Date(GD.okAt).toLocaleTimeString():'bu açılışda hələ saxlanmayıb'}${GD.err?'<br>⚠️ Son xəta: '+escapeHtml(GD.err):''}</div>`+rows.map(r=>r.h).join('');}
 function gdPanel(){const d=document.createElement('div');d.style.cssText='position:fixed;inset:0;z-index:99999;background:#111;color:#fff;display:flex;flex-direction:column;padding:16px;padding-top:40px';
   d.innerHTML='<div style="display:flex;gap:8px;margin-bottom:10px"><button class="btn primary" data-a="up">İndi yüklə</button><button class="btn" data-a="x">Bağla</button></div><div style="overflow:auto;flex:1"></div>';
   document.body.appendChild(d);let busy=false;const draw=async()=>{if(busy)return;busy=true;try{d.lastChild.innerHTML=await gdPanelHtml();}finally{busy=false;}};
   draw();const t=setInterval(draw,1000);
   d.querySelector('[data-a=x]').onclick=()=>{clearInterval(t);d.remove();};
   d.querySelector('[data-a=up]').onclick=()=>{GD.err='';if(!GD.token){gdRequestLogin();return;}GD.sig=null;gdAuto().catch(console.error);};}
+// geri düyməsi: history işləməsə, ekranı birbaşa bağla
+setTimeout(()=>$('#folderBackBtn').addEventListener('click',()=>{const c=state.currentFolder;setTimeout(()=>{
+  if(!c||state.currentFolder!==c||$('#folderScreen').classList.contains('hidden')||$('#folderScreen').classList.contains('slide-out-right'))return;
+  if(state.selMode||$('#modalOverlay').classList.contains('active')||!$('#viewerScreen').classList.contains('hidden'))return;
+  window._ignorePop=0;if((state.folderStack||[]).length>1)folderUp();else closeFolder();},600);}),0);
+async function gdPending(){const out=gdExcluded(await bkAll('folders'),gdSkip());return(await bkAll('media')).filter(m=>m.blob&&!m.driveFileId&&!out(m.folderId)).sort((a,b)=>(a.size||0)-(b.size||0));}
+async function gdUploadPending(){if(!GD.token||GD.busy)return;const list=await gdPending();if(!list.length)return;GD.busy=true;
+  try{GD.stage='Drive qovluğu hazırlanır';const fid=await gdEnsureFolder(),map=new Map((await bkAll('folders')).map(f=>[f.id,f]));
+    for(const m of list){try{GD.stage='Yüklənir: '+(m.name||'');const up=await gdFindFile('media_'+m.id,fid)||await gdUploadBlob('media_'+m.id,m.blob,fid,null);
+      const now=(await bkAll('media')).find(x=>x.id===m.id);if(up&&up.id&&now){now.driveFileId=up.id;await dbUpdateMedia(now);await gdTag(now,map);}}
+      catch(e){GD.err=(m.name||'Fayl')+': '+(e.message||e);console.error(e);if(!GD.token)break;}}
+  }catch(e){GD.err=String(e.message||e);console.error(e);}finally{GD.busy=false;GD.stage='';}}
+setTimeout(()=>{const f=gdFetch;gdFetch=async(u,o={})=>{const c=new AbortController(),t=setTimeout(()=>c.abort(),180000);
+  try{return await f(u,{...o,signal:c.signal});}finally{clearTimeout(t);}};},0);
 function gdRefresh(){if(GD.email&&window.Android&&Android.googleRefresh)Android.googleRefresh();}
 async function gdAuto(){if(!GD.token||GD.busy)return;
   const sig=JSON.stringify([await bkAll('folders'),await bkAll('media'),await bkAll('ann')],(k,v)=>v instanceof Blob?v.size:v);
@@ -3248,7 +3262,7 @@ let gdFg=0;
 async function gdKeep(need,fn){const on=need&&window.Android&&Android.syncStart;if(on&&gdFg++===0)Android.syncStart();
   try{return await fn();}finally{if(on&&--gdFg===0)setTimeout(()=>{if(gdFg===0)Android.syncStop();},6000);}}
 setTimeout(()=>{const push=gdrivePushAll,down=gdriveDownloadAllMissing;
-  gdrivePushAll=async s=>gdKeep((await bkAll('media')).some(m=>m.blob&&!m.driveFileId),()=>push(s));
+  gdrivePushAll=async s=>gdKeep((await gdPending()).length>0,async()=>{await gdUploadPending();GD.stage='Siyahı saxlanır';try{await push(s);}finally{GD.stage='';}});
   gdriveDownloadAllMissing=()=>gdKeep(true,down);},0);
 async function gdriveDownloadAllMissing(){
   const all=await bkAll('media'),miss=all.filter(m=>(m.cloudOnly||!m.blob)&&m.driveFileId);
