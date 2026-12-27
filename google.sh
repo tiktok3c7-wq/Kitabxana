@@ -139,6 +139,7 @@ public class NativeStore {
         File t = tmp(id);
         return t.length() == Long.parseLong(size) && t.renameTo(file(c, id));
     }
+    @JavascriptInterface public double part(String id) { File t = tmp(id); return t.exists() ? t.length() : -1; }
     @JavascriptInterface public void remove(String id) { file(c, id).delete(); tmp(id).delete(); }
 
     private AtomicFile db() { return new AtomicFile(new File(c.getFilesDir(), "db.json")); }
@@ -155,3 +156,4 @@ EOF_NS
 need $M 'if (HOST.equals(u.getHost())) {'
 sed -i 's/web.addJavascriptInterface(new Bridge(), "Android");/&\n        web.addJavascriptInterface(new NativeStore(this), "Store");/' $M
 sed -i 's/if (HOST.equals(u.getHost())) {$/&\n                    if (u.getPath() != null \&\& u.getPath().startsWith("\/fs\/")) { try { return new WebResourceResponse(u.getQueryParameter("t"), null, new java.io.FileInputStream(NativeStore.file(MainActivity.this, u.getPath().substring(4)))); } catch (Exception e) { } }/' $M
+sed -i 's/<application/<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" \/>\n    &/' $X
