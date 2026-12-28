@@ -78,16 +78,31 @@ import android.os.PowerManager;
 
 public class SyncService extends Service {
     private PowerManager.WakeLock lock;
+    private static boolean running;
+    private static String title = "Kitabxanam", text = "Fayllar sinxronlaşdırılır…";
+    private static int percent = -1;
+
+    private static Notification note(android.content.Context c) {
+        Notification.Builder b = new Notification.Builder(c, "sync")
+            .setContentTitle(title).setContentText(text).setOnlyAlertOnce(true)
+            .setSmallIcon(android.R.drawable.stat_sys_upload);
+        if (percent >= 0) b.setProgress(100, percent, false);
+        return b.build();
+    }
+
+    static void update(android.content.Context c, String name, int pct, String speed) {
+        title = name;
+        percent = pct;
+        text = pct + "%" + (speed.isEmpty() ? "" : " • İnternet: " + speed);
+        if (running) c.getSystemService(NotificationManager.class).notify(1, note(c));
+    }
 
     @Override
     public int onStartCommand(Intent i, int flags, int id) {
         getSystemService(NotificationManager.class).createNotificationChannel(
             new NotificationChannel("sync", "Sinxronizasiya", NotificationManager.IMPORTANCE_LOW));
-        startForeground(1, new Notification.Builder(this, "sync")
-            .setContentTitle("Kitabxanam")
-            .setContentText("Fayllar sinxronlaşdırılır…")
-            .setSmallIcon(android.R.drawable.stat_sys_upload)
-            .build());
+        running = true;
+        startForeground(1, note(this));
         if (lock == null) {
             lock = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "kitabxanam:sync");
             lock.acquire(60 * 60 * 1000L);
@@ -96,7 +111,7 @@ public class SyncService extends Service {
     }
 
     @Override public void onTaskRemoved(Intent i) { stopSelf(); }
-    @Override public void onDestroy() { if (lock != null && lock.isHeld()) lock.release(); }
+    @Override public void onDestroy() { running = false; percent = -1; title = "Kitabxanam"; text = "Fayllar sinxronlaşdırılır…"; if (lock != null && lock.isHeld()) lock.release(); }
     @Override public IBinder onBind(Intent i) { return null; }
 }
 EOF_SVC
@@ -157,3 +172,4 @@ need $M 'if (HOST.equals(u.getHost())) {'
 sed -i 's/web.addJavascriptInterface(new Bridge(), "Android");/&\n        web.addJavascriptInterface(new NativeStore(this), "Store");/' $M
 sed -i 's/if (HOST.equals(u.getHost())) {$/&\n                    if (u.getPath() != null \&\& u.getPath().startsWith("\/fs\/")) { try { return new WebResourceResponse(u.getQueryParameter("t"), null, new java.io.FileInputStream(NativeStore.file(MainActivity.this, u.getPath().substring(4)))); } catch (Exception e) { } }/' $M
 sed -i 's/<application/<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" \/>\n    &/' $X
+sed -i 's/class Bridge {/&\n        @JavascriptInterface public void syncProgress(String n, int p, String v) { SyncService.update(MainActivity.this, n, p, v); }/' $M
