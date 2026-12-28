@@ -3212,9 +3212,9 @@ setTimeout(()=>{const b=$('#gdOpenBtn');if(b)b.onclick=()=>{location.href='https
 const gdMB=n=>((n||0)/1048576).toFixed(1)+' MB';
 setTimeout(()=>{const old=gdUploadBlob;
   gdUploadBlob=async(name,blob,fid,ex)=>{if(!name.startsWith('media_')||ex)return old(name,blob,fid,ex);
-    const id=name.slice(6),key='gd_ses_'+id;GD.up={id,loaded:0};
+    const id=name.slice(6),key='gd_ses_'+id;const nm=((await bkAll('media')).find(x=>x.id===id)||{}).name||'Fayl';GD.up={id,name:nm,loaded:0,total:blob.size};
     try{if(blob.nid)blob=await(await fetch(blob.url)).blob();
-      const total=blob.size,put=(url,body,range)=>new Promise((ok,no)=>{const x=new XMLHttpRequest();x.open('PUT',url);x.setRequestHeader('Content-Range',range);x.timeout=300000;x.onload=()=>ok(x);x.onerror=x.ontimeout=()=>no(new Error('İnternet kəsildi, qaldığı yerdən davam edəcək'));x.send(body);});
+      const total=blob.size,put=(url,body,range)=>new Promise((ok,no)=>{const x=new XMLHttpRequest();x.open('PUT',url);x.setRequestHeader('Content-Range',range);x.timeout=300000;x.upload&&(x.upload.onprogress=e=>{if(body&&GD.up)GD.up.loaded=+range.split(' ')[1].split('-')[0]+e.loaded;});x.onload=()=>ok(x);x.onerror=x.ontimeout=()=>no(new Error('İnternet kəsildi, qaldığı yerdən davam edəcək'));x.send(body);});
       const next=(x,def)=>{let r=null;try{r=x.getResponseHeader('Range');}catch(e){}return r?+r.split('-')[1]+1:def;};
       let ses=null;try{ses=JSON.parse(localStorage.getItem(key));}catch(e){}
       let off=0;
@@ -3223,7 +3223,7 @@ setTimeout(()=>{const old=gdUploadBlob;
         if(x.status===308)off=next(x,ses.off||0);else ses=null;}else ses=null;
       if(!ses){const init=await gdFetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable',{method:'POST',headers:{'Content-Type':'application/json; charset=UTF-8','X-Upload-Content-Type':blob.type||'application/octet-stream'},body:JSON.stringify({name,parents:[fid]})});
         const url=init.headers.get('Location');if(!url)throw new Error('Resumable URI alınmadı');ses={url,size:total,off:0};localStorage.setItem(key,JSON.stringify(ses));}
-      for(;;){GD.up={id,loaded:off};const end=Math.min(off+4194304,total);
+      for(;;){GD.up={id,name:nm,loaded:off,total};const end=Math.min(off+4194304,total);
         const x=await put(ses.url,blob.slice(off,end),total?`bytes ${off}-${end-1}/${total}`:'bytes */0');
         if(x.status<300){localStorage.removeItem(key);return JSON.parse(x.responseText);}
         if(x.status!==308){if(x.status===404||x.status===410)localStorage.removeItem(key);throw new Error('Yükləmə xətası '+x.status);}
@@ -3234,20 +3234,21 @@ setTimeout(()=>{const old=gdUploadBlob;
   const running=new Map();
   gdriveDownloadMedia=(m,btn)=>{if(!window.Store||!Store.part||!m.driveFileId)return oldDown(m,btn);
     if(running.has(m.id))return running.get(m.id);
-    const job=(async()=>{try{const u='https://www.googleapis.com/drive/v3/files/'+m.driveFileId;
+    const job=gdKeep(true,async()=>{try{const u='https://www.googleapis.com/drive/v3/files/'+m.driveFileId;
       const meta=await(await gdFetch(u+'?fields=size,mimeType')).json(),total=+meta.size;
       let off=Store.part(m.id);if(off<0||off>total){if(!Store.begin(m.id))throw new Error('Yazmaq olmur');off=0;}
       if(Store.free()<total-off+200*1048576)throw new Error('Telefonda yer azdır');
       while(off<total){const end=Math.min(off+4194304,total),r=await gdFetch(u+'?alt=media',{headers:{Range:`bytes=${off}-${end-1}`}});
         if(r.status!==206&&!(off===0&&end===total))throw new Error('Hissə-hissə endirmə alınmadı');
-        const part=await r.blob();if(part.size!==end-off)throw new Error('İnternet kəsildi');
+        GD.dn={id:m.id,name:m.name||'Fayl',loaded:off,total};let part;
+        if(r.body&&r.body.getReader){const rd=r.body.getReader(),bits=[];for(;;){const q=await rd.read();if(q.done)break;bits.push(q.value);GD.dn.loaded+=q.value.length;}part=new Blob(bits);}else part=await r.blob();if(part.size!==end-off)throw new Error('İnternet kəsildi');
         for(let i=0;i<part.size;i+=1048576)if(!Store.append(m.id,await b64(part.slice(i,i+1048576))))throw new Error('Yazma xətası');
         off=end;if(btn)btn.textContent=Math.round(off/total*100)+'%';showToast(`Endirilir: ${m.name||''} ${Math.round(off/total*100)}%`);}
       if(!Store.end(m.id,String(total)))throw new Error('Fayl tam yazılmadı');
       const rec=await dbReq('media','readonly',o=>o.get(m.id));if(!rec)return false;
       rec.nb={size:total,type:meta.mimeType};rec.size=total;rec.blob=null;delete rec.cloudOnly;await dbReq('media','readwrite',o=>o.put(rec));
       const now=await dbReq('media','readonly',o=>o.get(m.id));m.nb=now.nb;m.blob=now.blob;m.size=total;delete m.cloudOnly;await gdThumb(now);if(btn)await renderFolder();return true;
-    }catch(e){GD.err=(m.name||'Fayl')+': '+(e.message||e);showToast('Endirmə dayandı: '+(e.message||e));if(btn)btn.textContent='⬇️';return false;}finally{running.delete(m.id);}})();
+    }catch(e){GD.err=(m.name||'Fayl')+': '+(e.message||e);showToast('Endirmə dayandı: '+(e.message||e));if(btn)btn.textContent='⬇️';return false;}finally{running.delete(m.id);GD.dn=null;}});
     running.set(m.id,job);return job;};
   window.addEventListener('online',async()=>{try{if(!GD.token){gdRefresh();return;}await gdAuto();
     if(!GD.dl&&(await bkAll('media')).some(m=>(m.cloudOnly||!m.blob)&&m.driveFileId)){GD.dl=true;try{await gdriveDownloadAllMissing();}finally{GD.dl=false;}}}catch(e){console.error(e);}});
@@ -3261,8 +3262,8 @@ async function gdPanelHtml(){const media=await bkAll('media'),folders=await bkAl
     if(!off){all++;aB+=size;if(m.driveFileId){done++;dB+=size;}}
     if(GD.up&&GD.up.id===m.id)dB+=GD.up.loaded;
     return{o,h:`<div style="padding:10px 0;border-bottom:1px solid #333"><div style="word-break:break-word">${escapeHtml(m.name||'Adsız')}</div><div style="font-size:12px;color:#999">📁 ${escapeHtml(path(m.folderId))} • ${gdMB(size)}</div><div style="font-size:13px">${st}</div>${m.noSync?`<button class="btn" data-on="${m.id}">Yedəklə</button>`:''}</div>`};}).sort((a,b)=>a.o-b.o);
-  return`<div style="font-size:17px;font-weight:700">Yükləndi: ${done} / ${all} • Qalıb: ${all-done}</div><progress value="${dB}" max="${aB||1}" style="width:100%"></progress><div style="font-size:13px;color:#aaa">${gdMB(dB)} / ${gdMB(aB)}</div>
-  <div style="font-size:13px;color:#8cf">${GD.stage?'▶ '+escapeHtml(GD.stage):''}</div><div style="font-size:13px;margin:6px 0">Google: ${GD.token?'bağlı ✓':'bağlı deyil ⚠️'}${navigator.onLine===false?' • İnternet yoxdur':''}<br>Yazılar və qovluqlar: ${GD.okAt?'saxlanıb '+new Date(GD.okAt).toLocaleTimeString():'bu açılışda hələ saxlanmayıb'}${GD.err?'<br>⚠️ Son xəta: '+escapeHtml(GD.err):''}</div>`+rows.map(r=>r.h).join('');}
+  return gdNowHtml()+`<div style="font-size:17px;font-weight:700">Yükləndi: ${done} / ${all} • Qalıb: ${all-done}</div><progress value="${dB}" max="${aB||1}" style="width:100%"></progress><div style="font-size:13px;color:#aaa">${gdMB(dB)} / ${gdMB(aB)}</div>
+  <div style="font-size:13px;color:#8cf">${GD.stage&&!gdNow()?'▶ '+escapeHtml(GD.stage):''}</div><div style="font-size:13px;margin:6px 0">Google: ${GD.token?'bağlı ✓':'bağlı deyil ⚠️'}${navigator.onLine===false?' • İnternet yoxdur':''}<br>Yazılar və qovluqlar: ${GD.okAt?'saxlanıb '+new Date(GD.okAt).toLocaleTimeString():'bu açılışda hələ saxlanmayıb'}${GD.err?'<br>⚠️ Son xəta: '+escapeHtml(GD.err):''}</div>`+rows.map(r=>r.h).join('');}
 function gdPanel(){const d=document.createElement('div');d.style.cssText='position:fixed;inset:0;z-index:99999;background:#111;color:#fff;display:flex;flex-direction:column;padding:16px;padding-top:40px';
   d.innerHTML='<div style="display:flex;gap:8px;margin-bottom:10px"><button class="btn primary" data-a="up">İndi yüklə</button><button class="btn" data-a="x">Bağla</button></div><div style="overflow:auto;flex:1"></div>';
   document.body.appendChild(d);let busy=false;const draw=async()=>{if(busy)return;busy=true;try{d.lastChild.innerHTML=await gdPanelHtml();}finally{busy=false;}};
@@ -3291,6 +3292,14 @@ document.addEventListener('change',e=>{const i=e.target;if(!i||!['fileInput','mp
   d.innerHTML=`<div style="background:#1c1c1c;color:#fff;border-radius:16px;padding:20px;width:100%;max-width:340px"><div style="font-size:17px;margin-bottom:14px">${i.files.length} fayl Drive-a yedəklənsin?</div><button class="btn primary" data-y="1" style="width:100%;padding:14px">Hə, yedəklə</button><button class="btn" data-y="0" style="width:100%;padding:14px;margin-top:8px">Yox, yalnız telefonda qalsın</button></div>`;
   d.onclick=ev=>{const y=ev.target.dataset.y;if(y===undefined)return;d.remove();Array.from(i.files).forEach(f=>f.gdNoSync=y==='0');i.gdAsked=true;i.dispatchEvent(new Event('change',{bubbles:true}));};
   document.body.appendChild(d);},true);
+let gdLast=null;
+function gdNow(){return GD.up?{...GD.up,dir:'Yüklənir'}:GD.dn?{...GD.dn,dir:'Endirilir'}:null;}
+setInterval(()=>{const p=gdNow(),t=Date.now();if(!p){gdLast=null;return;}
+  if(gdLast&&gdLast.id===p.id&&p.loaded>=gdLast.loaded){const v=(p.loaded-gdLast.loaded)/((t-gdLast.t)/1000);GD.speed=v<1048576?Math.round(v/1024)+' KB/san':(v/1048576).toFixed(1)+' MB/san';}else GD.speed='';
+  gdLast={id:p.id,loaded:p.loaded,t};
+  if(window.Android&&Android.syncProgress)Android.syncProgress(p.dir+': '+p.name,Math.min(100,Math.round(p.loaded/(p.total||1)*100)),GD.speed);},1000);
+function gdNowHtml(){const p=gdNow();if(!p)return'';const n=Math.min(100,Math.round(p.loaded/(p.total||1)*100));
+  return`<div style="border:1px solid #444;border-radius:12px;padding:12px;margin-bottom:12px"><div style="word-break:break-word">${p.dir}: ${escapeHtml(p.name)}</div><progress value="${n}" max="100" style="width:100%;height:18px"></progress><div style="text-align:center">${n}%</div></div>`;}
 function gdRefresh(){if(GD.email&&window.Android&&Android.googleRefresh)Android.googleRefresh();}
 async function gdAuto(){if(!GD.token||GD.busy)return;
   const sig=JSON.stringify([await bkAll('folders'),await bkAll('media'),await bkAll('ann')],(k,v)=>v instanceof Blob?v.size:v);
