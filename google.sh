@@ -155,6 +155,7 @@ public class NativeStore {
         return t.length() == Long.parseLong(size) && t.renameTo(file(c, id));
     }
     @JavascriptInterface public double part(String id) { File t = tmp(id); return t.exists() ? t.length() : -1; }
+    @JavascriptInterface public boolean commit(String id, String from) { return file(c, from).renameTo(file(c, id)); }
     @JavascriptInterface public void remove(String id) { file(c, id).delete(); tmp(id).delete(); }
 
     private AtomicFile db() { return new AtomicFile(new File(c.getFilesDir(), "db.json")); }
@@ -173,3 +174,80 @@ sed -i 's/web.addJavascriptInterface(new Bridge(), "Android");/&\n        web.ad
 sed -i 's/if (HOST.equals(u.getHost())) {$/&\n                    if (u.getPath() != null \&\& u.getPath().startsWith("\/fs\/")) { try { return new WebResourceResponse(u.getQueryParameter("t"), null, new java.io.FileInputStream(NativeStore.file(MainActivity.this, u.getPath().substring(4)))); } catch (Exception e) { } }/' $M
 sed -i 's/<application/<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" \/>\n    &/' $X
 sed -i 's/class Bridge {/&\n        @JavascriptInterface public void syncProgress(String n, int p, String v) { SyncService.update(MainActivity.this, n, p, v); }/' $M
+cat > $D/VideoZip.java <<'EOF_VZ'
+package com.kitabxanam.app;
+
+import android.app.Activity;
+import android.media.MediaMetadataRetriever;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+import android.webkit.JavascriptInterface;
+import androidx.media3.common.Effect;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.MimeTypes;
+import androidx.media3.effect.Presentation;
+import androidx.media3.transformer.*;
+import java.util.Collections;
+
+public class VideoZip {
+    private final Activity a;
+    private final Handler h = new Handler(Looper.getMainLooper());
+    private Transformer t;
+    private volatile String state = "p:0";
+
+    public VideoZip(Activity a) { this.a = a; }
+
+    @JavascriptInterface public String state() { return state; }
+
+    @JavascriptInterface public void cancel() { h.post(() -> { if (t != null) t.cancel(); t = null; }); }
+
+    @JavascriptInterface public void start(String id, int level) {
+        state = "p:0";
+        h.post(() -> {
+            try {
+                if (t != null) t.cancel();
+                String in = NativeStore.file(a, id).getPath();
+                MediaMetadataRetriever r = new MediaMetadataRetriever();
+                r.setDataSource(in);
+                int w = Integer.parseInt(r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH));
+                int ht = Integer.parseInt(r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
+                String rot = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION);
+                r.release();
+                if ("90".equals(rot) || "270".equals(rot)) { int x = w; w = ht; ht = x; }
+                int target = new int[]{1080, 720, 480}[level];
+                int shortSide = Math.min(w, ht);
+                int outH = shortSide > target ? (ht * target / shortSide) / 2 * 2 : ht;
+                VideoEncoderSettings v = new VideoEncoderSettings.Builder()
+                    .setBitrate(new int[]{4000000, 2000000, 1000000}[level]).build();
+                t = new Transformer.Builder(a)
+                    .setVideoMimeType(MimeTypes.VIDEO_H264)
+                    .setAudioMimeType(MimeTypes.AUDIO_AAC)
+                    .setEncoderFactory(new DefaultEncoderFactory.Builder(a).setRequestedVideoEncoderSettings(v).build())
+                    .addListener(new Transformer.Listener() {
+                        @Override public void onCompleted(Composition c, ExportResult res) { state = "done"; t = null; }
+                        @Override public void onError(Composition c, ExportResult res, ExportException e) { state = "err:" + e.getMessage(); t = null; }
+                    })
+                    .build();
+                EditedMediaItem item = new EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(new java.io.File(in))))
+                    .setEffects(new Effects(Collections.emptyList(),
+                        Collections.<Effect>singletonList(Presentation.createForHeight(outH))))
+                    .build();
+                t.start(item, NativeStore.file(a, id + "_zip").getPath());
+                poll();
+            } catch (Exception e) { state = "err:" + e.getMessage(); }
+        });
+    }
+
+    private void poll() {
+        h.postDelayed(() -> {
+            if (t == null) return;
+            ProgressHolder p = new ProgressHolder();
+            if (t.getProgress(p) == Transformer.PROGRESS_STATE_AVAILABLE) state = "p:" + p.progress;
+            poll();
+        }, 500);
+    }
+}
+EOF_VZ
+sed -i 's/web.addJavascriptInterface(new Bridge(), "Android");/&\n        web.addJavascriptInterface(new VideoZip(this), "Zip");/' $M
+sed -i "s/dependencies {/&\n    implementation 'androidx.media3:media3-transformer:1.4.1'\n    implementation 'androidx.media3:media3-effect:1.4.1'\n    implementation 'androidx.media3:media3-common:1.4.1'/" $G
