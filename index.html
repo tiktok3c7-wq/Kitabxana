@@ -3261,14 +3261,14 @@ async function gdPanelHtml(){const media=await bkAll('media'),folders=await bkAl
     else if(m.driveFileId){st='✅ Drive-da';o=3;}else{st='⏳ Növbədə';o=1;}
     if(!off){all++;aB+=size;if(m.driveFileId){done++;dB+=size;}}
     if(GD.up&&GD.up.id===m.id)dB+=GD.up.loaded;
-    return{o,h:`<div style="padding:10px 0;border-bottom:1px solid #333"><div style="word-break:break-word">${escapeHtml(m.name||'Adsız')}</div><div style="font-size:12px;color:#999">📁 ${escapeHtml(path(m.folderId))} • ${gdMB(size)}</div><div style="font-size:13px">${st}</div>${m.noSync?`<button class="btn" data-on="${m.id}">Yedəklə</button>`:''}</div>`};}).sort((a,b)=>a.o-b.o);
+    return{o,h:`<div style="padding:10px 0;border-bottom:1px solid #333"><div style="word-break:break-word">${escapeHtml(m.name||'Adsız')}</div><div style="font-size:12px;color:#999">📁 ${escapeHtml(path(m.folderId))} • ${gdMB(size)}</div><div style="font-size:13px">${st}</div>${m.noSync?`<button class="btn" data-on="${m.id}">Yedəklə</button>`:''}${['image','video','pdf'].includes(m.type)&&m.blob?`<button class="btn" data-zip="${m.id}">🗜️ Sıxışdır</button>`:''}</div>`};}).sort((a,b)=>a.o-b.o);
   return gdNowHtml()+`<div style="font-size:17px;font-weight:700">Yükləndi: ${done} / ${all} • Qalıb: ${all-done}</div><progress value="${dB}" max="${aB||1}" style="width:100%"></progress><div style="font-size:13px;color:#aaa">${gdMB(dB)} / ${gdMB(aB)}</div>
   <div style="font-size:13px;color:#8cf">${GD.stage&&!gdNow()?'▶ '+escapeHtml(GD.stage):''}</div><div style="font-size:13px;margin:6px 0">Google: ${GD.token?'bağlı ✓':'bağlı deyil ⚠️'}${navigator.onLine===false?' • İnternet yoxdur':''}<br>Yazılar və qovluqlar: ${GD.okAt?'saxlanıb '+new Date(GD.okAt).toLocaleTimeString():'bu açılışda hələ saxlanmayıb'}${GD.err?'<br>⚠️ Son xəta: '+escapeHtml(GD.err):''}</div>`+rows.map(r=>r.h).join('');}
 function gdPanel(){const d=document.createElement('div');d.style.cssText='position:fixed;inset:0;z-index:99999;background:#111;color:#fff;display:flex;flex-direction:column;padding:16px;padding-top:40px';
   d.innerHTML='<div style="display:flex;gap:8px;margin-bottom:10px"><button class="btn primary" data-a="up">İndi yüklə</button><button class="btn" data-a="x">Bağla</button></div><div style="overflow:auto;flex:1"></div>';
   document.body.appendChild(d);let busy=false;const draw=async()=>{if(busy)return;busy=true;try{d.lastChild.innerHTML=await gdPanelHtml();}finally{busy=false;}};
   draw();const t=setInterval(draw,1000);
-  d.addEventListener('click',async e=>{const id=e.target.dataset.on;if(!id)return;const m=(await bkAll('media')).find(x=>x.id===id);if(m){delete m.noSync;await dbUpdateMedia(m);GD.sig=null;}});
+  d.addEventListener('click',async e=>{if(e.target.dataset.zip){gdZip(e.target.dataset.zip);return;}const id=e.target.dataset.on;if(!id)return;const m=(await bkAll('media')).find(x=>x.id===id);if(m){delete m.noSync;await dbUpdateMedia(m);GD.sig=null;}});
   d.querySelector('[data-a=x]').onclick=()=>{clearInterval(t);d.remove();};
   d.querySelector('[data-a=up]').onclick=()=>{GD.err='';if(!GD.token){gdRequestLogin();return;}GD.sig=null;gdAuto().catch(console.error);};}
 // geri düyməsi: history işləməsə, ekranı birbaşa bağla
@@ -3297,9 +3297,60 @@ function gdNow(){return GD.up?{...GD.up,dir:'Yüklənir'}:GD.dn?{...GD.dn,dir:'E
 setInterval(()=>{const p=gdNow(),t=Date.now();if(!p){gdLast=null;return;}
   if(gdLast&&gdLast.id===p.id&&p.loaded>=gdLast.loaded){const v=(p.loaded-gdLast.loaded)/((t-gdLast.t)/1000);GD.speed=v<1048576?Math.round(v/1024)+' KB/san':(v/1048576).toFixed(1)+' MB/san';}else GD.speed='';
   gdLast={id:p.id,loaded:p.loaded,t};
-  if(window.Android&&Android.syncProgress)Android.syncProgress(p.dir+': '+p.name,Math.min(100,Math.round(p.loaded/(p.total||1)*100)),GD.speed);},1000);
+  if(window.Android&&Android.syncProgress){const n=Math.min(100,Math.round(p.loaded/(p.total||1)*100));Android.syncProgress(n+'% • '+p.dir+': '+p.name,n,(GD.speed||'—')+' • '+gdMB(p.loaded)+' / '+gdMB(p.total));}},1000);
 function gdNowHtml(){const p=gdNow();if(!p)return'';const n=Math.min(100,Math.round(p.loaded/(p.total||1)*100));
-  return`<div style="border:1px solid #444;border-radius:12px;padding:12px;margin-bottom:12px"><div style="word-break:break-word">${p.dir}: ${escapeHtml(p.name)}</div><progress value="${n}" max="100" style="width:100%;height:18px"></progress><div style="text-align:center">${n}%</div></div>`;}
+  return`<div style="border:1px solid #2a6;border-radius:14px;padding:14px;margin-bottom:12px;text-align:center"><div style="color:#8cf">${p.dir==='Yüklənir'?'⬆️':'⬇️'} ${p.dir}</div><div style="word-break:break-word;font-weight:700">${escapeHtml(p.name)}</div><div style="font-size:44px;font-weight:800;color:#4d8">${n}%</div><progress value="${n}" max="100" style="width:100%;height:22px;accent-color:#4d8"></progress><div style="font-size:13px;color:#aaa">${gdMB(p.loaded)} / ${gdMB(p.total)}${GD.speed?' • '+GD.speed:''}</div></div>`;}
+/* sıxışdırma */
+function gdMakePdf(pages){const enc=new TextEncoder(),parts=[],off=[];let len=0;const put=x=>{const b=typeof x==='string'?enc.encode(x):x;parts.push(b);len+=b.length;};
+  const obj=(n,head,data)=>{off[n]=len;put(n+' 0 obj\n'+head+'\n');if(data){put('stream\n');put(data);put('\nendstream\n');}put('endobj\n');};
+  put('%PDF-1.4\n');obj(1,'<</Type/Catalog/Pages 2 0 R>>');obj(2,`<</Type/Pages/Count ${pages.length}/Kids[${pages.map((p,i)=>(3+i*3)+' 0 R').join(' ')}]>>`);
+  pages.forEach((p,i)=>{const n=3+i*3,c=enc.encode(`q ${p.w} 0 0 ${p.h} 0 0 cm /I Do Q`);
+    obj(n,`<</Type/Page/Parent 2 0 R/MediaBox[0 0 ${p.w} ${p.h}]/Resources<</XObject<</I ${n+2} 0 R>>>>/Contents ${n+1} 0 R>>`);
+    obj(n+1,`<</Length ${c.length}>>`,c);obj(n+2,`<</Type/XObject/Subtype/Image/Width ${p.iw}/Height ${p.ih}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${p.jpg.length}>>`,p.jpg);});
+  const x=len,total=3+pages.length*3;put(`xref\n0 ${total}\n0000000000 65535 f \n`);for(let n=1;n<total;n++)put(String(off[n]).padStart(10,'0')+' 00000 n \n');
+  put(`trailer\n<</Size ${total}/Root 1 0 R>>\nstartxref\n${x}\n%%EOF`);return new Blob(parts,{type:'application/pdf'});}
+async function gdPdfZip(src,level,say){const pdf=await pdfjsLib.getDocument({data:new Uint8Array(await src.arrayBuffer())}).promise,pages=[];let first;const sc=[1.8,1.4,1][level],q=[.75,.65,.5][level];
+  for(let i=1;i<=pdf.numPages;i++){say(`Səhifə ${i} / ${pdf.numPages}`);const pg=await pdf.getPage(i),base=pg.getViewport({scale:1}),vp=pg.getViewport({scale:sc}),c=document.createElement('canvas');c.width=Math.round(vp.width);c.height=Math.round(vp.height);
+    const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);await pg.render({canvasContext:x,viewport:vp}).promise;
+    const b=await new Promise(r=>c.toBlob(r,'image/jpeg',q));first=first||b;pages.push({w:base.width,h:base.height,iw:c.width,ih:c.height,jpg:new Uint8Array(await b.arrayBuffer())});c.width=c.height=0;}
+  try{await pdf.destroy();}catch(e){}return{out:gdMakePdf(pages),first};}
+async function gdZipVideo(m,level,d){if(!window.Zip||!window.Store)throw new Error('Yeni APK lazımdır (google.sh)');
+  if(Store.size(m.id)<0)throw new Error('Video hələ hazır deyil, 10 saniyə sonra təkrar edin');
+  const zid=m.id+'_zip',old=Store.size(m.id);let stop=false;Android.syncStart&&Android.syncStart();
+  const close=()=>{Store.remove(zid);d.remove();};
+  try{Zip.start(m.id,level);let st='p:0';
+    while(st.startsWith('p:')){d.innerHTML=`<div>Video sıxışdırılır</div><div style="font-size:44px;color:#4d8">${st.slice(2)}%</div><progress value="${st.slice(2)}" max="100" style="width:100%"></progress><button class="btn" id="zc">Ləğv et</button>`;
+      d.querySelector('#zc').onclick=()=>{stop=true;};await new Promise(r=>setTimeout(r,800));if(stop){Zip.cancel();close();return;}st=Zip.state();}
+  }finally{Android.syncStop&&Android.syncStop();}
+  if(st!=='done')throw new Error(st.slice(4));const now=Store.size(zid);
+  if(now<=0||now>=old){Store.remove(zid);throw new Error('Bu video bundan artıq kiçilmir');}
+  d.innerHTML=`<div style="font-size:22px">${gdMB(old)} → ${gdMB(now)}</div><video controls playsinline src="/fs/${encodeURIComponent(zid)}?t=video%2Fmp4" style="max-width:100%;max-height:45vh"></video><div style="color:#fa6">Videoya baxın. Orijinal əvəz olunacaq.</div><button class="btn" id="zo">Sıxılmışı saxla</button><button class="btn" id="zn">Ləğv et</button>`;
+  d.querySelector('#zn').onclick=e=>{e.stopPropagation();close();};
+  d.querySelector('#zo').onclick=async e=>{e.stopPropagation();try{const btn=e.target;btn.disabled=true;btn.textContent='Saxlanır…';
+    const rec=(await bkAll('media')).find(x=>x.id===m.id);if(!rec)return close();
+    if(rec.driveFileId){if(!GD.token)throw new Error('Əvvəlcə Google-a qoşul');const b=await(await fetch('/fs/'+encodeURIComponent(zid)+'?t=video%2Fmp4')).blob();await gdUploadBlob('media_'+m.id,b,await gdEnsureFolder(),rec.driveFileId);}
+    if(!Store.commit(m.id,zid))throw new Error('Saxlanmadı');rec.blob=null;rec.nb={size:now,type:'video/mp4'};rec.size=now;await dbReq('media','readwrite',o=>o.put(rec));
+    localStorage.removeItem('gd_ses_'+m.id);d.remove();showToast('Sıxışdırıldı ✓');if(state.currentFolder)await renderFolder();
+  }catch(err){showToast('Alınmadı: '+(err.message||err));close();}};}
+
+function gdZip(id){const d=document.createElement('div');d.style.cssText='position:fixed;inset:0;z-index:100001;background:rgba(0,0,0,.9);color:#fff;display:flex;flex-direction:column;justify-content:center;gap:10px;padding:24px;text-align:center';
+  const b=(a,t)=>`<button class="btn" data-z="${a}" style="padding:14px">${t}</button>`;
+  d.innerHTML='<div>Nə qədər sıxışdırılsın?</div>'+b(0,'Yüngül (ölçü dəyişmir)')+b(1,'Orta')+b(2,'Güclü (ən kiçik)')+b('x','Ləğv et');document.body.appendChild(d);
+  let m,out;d.onclick=async e=>{const z=e.target.dataset.z;if(z===undefined)return;if(z==='x'){d.remove();return;}
+    try{if(z==='ok'){d.innerHTML='<div>Saxlanır…</div>';
+        if(m.driveFileId){if(!GD.token)throw new Error('Əvvəlcə Google-a qoşul (internet lazımdır)');await gdUploadBlob('media_'+m.id,out,await gdEnsureFolder(),m.driveFileId);}
+        const now=(await bkAll('media')).find(x=>x.id===m.id);if(now){now.blob=out;now.size=out.size;delete now.nb;await dbUpdateMedia(now);localStorage.removeItem('gd_ses_'+m.id);}
+        d.remove();showToast('Sıxışdırıldı ✓');if(state.currentFolder)await renderFolder();return;}
+      d.innerHTML='<div>Hesablanır…</div>';m=(await bkAll('media')).find(x=>x.id===id);
+      if(m.type==='video'){await gdZipVideo(m,+z,d);return;}
+      const src=await(await fetch(URL.createObjectURL(m.blob))).blob();let thumb;
+      if(m.type==='pdf'){const r=await gdPdfZip(src,+z,t=>d.innerHTML='<div>'+t+'</div>');out=r.out;thumb=r.first;}else{const img=await createImageBitmap(src);
+      const keep=m.paper||((await dbGetAnn(id))||[]).length;const max=keep?1e9:[1e9,2048,1280][z],q=[.8,.75,.65][z],k=Math.min(1,max/Math.max(img.width,img.height));
+      const c=document.createElement('canvas');c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(img,0,0,c.width,c.height);
+      out=await new Promise(r=>c.toBlob(r,'image/jpeg',q));thumb=out;}
+      if(!out||out.size>=src.size){d.innerHTML='<div>Bu fayl bundan artıq kiçilmir.</div>'+b('x','Bağla');return;}
+      d.innerHTML=`<div style="font-size:22px">${gdMB(src.size)} → ${gdMB(out.size)}</div>${m.type==='pdf'?'<div style="color:#fa6">Diqqət: PDF şəklə çevrilir, mətni seçmək və axtarmaq olmayacaq.</div>':''}<img src="${URL.createObjectURL(thumb)}" style="max-width:100%;max-height:50vh;object-fit:contain"><div style="color:#fa6">Orijinal əvəz olunacaq (telefonda və Drive-da).</div>`+b('ok','Sıxılmışı saxla')+b('x','Ləğv et');
+    }catch(err){d.innerHTML='<div>Alınmadı: '+escapeHtml(err.message||String(err))+'</div>'+b('x','Bağla');}};}
 function gdRefresh(){if(GD.email&&window.Android&&Android.googleRefresh)Android.googleRefresh();}
 async function gdAuto(){if(!GD.token||GD.busy)return;
   const sig=JSON.stringify([await bkAll('folders'),await bkAll('media'),await bkAll('ann')],(k,v)=>v instanceof Blob?v.size:v);
